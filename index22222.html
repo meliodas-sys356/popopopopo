@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Один вопрос</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: linear-gradient(135deg, #ffd6e0, #d6e4ff);
+    }
+
+    /* Затемнение на весь экран: это и есть "модальное окно" */
+    .overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(0, 0, 0, 0.45);
+      padding: 16px;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 380px;
+      background: #fff;
+      border-radius: 20px;
+      padding: 28px 22px;
+      text-align: center;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.3);
+    }
+
+    h1 { font-size: 22px; margin: 0 0 20px; }
+
+    .buttons { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+
+    button {
+      font-size: 16px;
+      padding: 12px 22px;
+      border: none;
+      border-radius: 12px;
+      cursor: pointer;
+      transition: transform 0.1s;
+    }
+    button:active { transform: scale(0.96); }
+
+    .yes { background: #ff4d79; color: #fff; }
+    .no  { background: #e5e7eb; color: #111; }
+    .option { background: #f3f4f6; width: 100%; }
+    .option:hover { background: #ffe0e8; }
+
+    /* Зачёркнутая нерабочая кнопка */
+    .no.broken {
+      text-decoration: line-through;
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+
+    .error { color: #d92d20; margin-top: 14px; min-height: 20px; }
+
+    .list { display: flex; flex-direction: column; gap: 10px; }
+
+    .hidden { display: none; }
+
+    /* Тряска кнопки "Нет" */
+    @keyframes shake {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-6px); }
+      75% { transform: translateX(6px); }
+    }
+    .shake { animation: shake 0.3s; }
+  </style>
+</head>
+<body>
+
+  <div class="overlay">
+    <div class="modal">
+
+      <!-- ШАГ 1: вопрос -->
+      <section id="step-question">
+        <h1>Ты пойдёшь со мной гулять? 💖</h1>
+        <div class="buttons">
+          <button id="btn-yes" class="yes">Да</button>
+          <button id="btn-no" class="no">Нет</button>
+        </div>
+        <p id="error" class="error"></p>
+      </section>
+
+      <!-- ШАГ 2: выбор времени -->
+      <section id="step-time" class="hidden">
+        <h1>Отлично! Когда тебе удобно? 🕐</h1>
+        <div class="list" id="time-list"></div>
+      </section>
+
+      <!-- ШАГ 3: выбор места -->
+      <section id="step-place" class="hidden">
+        <h1>А куда пойдём? 📍</h1>
+        <div class="list" id="place-list"></div>
+      </section>
+
+      <!-- ШАГ 4: готово -->
+      <section id="step-done" class="hidden">
+        <h1>Договорились! 🎉</h1>
+        <p id="done-text"></p>
+      </section>
+
+    </div>
+  </div>
+
+  <script>
+    // ====== НАСТРОЙКИ (поменяй под себя) ======
+
+    // Варианты времени. Подходящий отмечен good: true,
+    // остальные специально неудобные. Меняй тексты как хочешь.
+    const TIMES = [
+      { text: "Вторник, 4:00 утра", good: false },
+      { text: "Суббота, 16:00", good: true },
+      { text: "Среда, 3 часа ночи", good: false }
+    ];
+
+    // Варианты мест
+    const PLACES = ["Парк 🌳", "Кофейня ☕", "Кино 🎬"];
+
+    // Сколько раз нажать "Нет", чтобы кнопка сломалась
+    const MAX_NO_CLICKS = 3;
+
+    // Куда присылать ответ (Telegram-бот).
+    // Если оставить пустым, ответ никуда не отправится, а только появится в консоли.
+    // Как получить: @BotFather в Telegram -> /newbot -> токен.
+    // Chat ID можно узнать у бота @userinfobot.
+    // ВНИМАНИЕ: токен виден всем, кто откроет код страницы.
+    const TELEGRAM_TOKEN = "9065445737:AAGcEPe4lx3hoZxv9FlZ4siqvR4_UelnK0E";
+    const TELEGRAM_CHAT_ID = "8538656410";
+
+    // ====== КОД ======
+
+    const btnYes = document.getElementById("btn-yes");
+    const btnNo = document.getElementById("btn-no");
+    const errorText = document.getElementById("error");
+
+    const stepQuestion = document.getElementById("step-question");
+    const stepTime = document.getElementById("step-time");
+    const stepPlace = document.getElementById("step-place");
+    const stepDone = document.getElementById("step-done");
+
+    let noClicks = 0;        // счётчик нажатий на "Нет"
+    let chosenTime = "";     // что выбрала по времени
+    let chosenPlace = "";    // что выбрала по месту
+
+    // --- Кнопка "Нет" ---
+    btnNo.addEventListener("click", function () {
+      if (noClicks >= MAX_NO_CLICKS) return; // уже сломана
+
+      noClicks++;
+
+      // тряска: убираем класс и добавляем заново, чтобы анимация сработала снова
+      btnNo.classList.remove("shake");
+      void btnNo.offsetWidth;
+      btnNo.classList.add("shake");
+
+      if (noClicks >= MAX_NO_CLICKS) {
+        errorText.textContent = "Упс, кнопка в данный момент не работает";
+        btnNo.classList.add("broken");
+        btnNo.disabled = true;
+      }
+    });
+
+    // --- Кнопка "Да" ---
+    btnYes.addEventListener("click", function () {
+      stepQuestion.classList.add("hidden");
+      stepTime.classList.remove("hidden");
+    });
+
+    // --- Рисуем кнопки времени ---
+    const timeList = document.getElementById("time-list");
+    TIMES.forEach(function (item) {
+      const b = document.createElement("button");
+      b.className = "option";
+      b.textContent = item.text;
+      b.addEventListener("click", function () {
+        chosenTime = item.text;
+        stepTime.classList.add("hidden");
+        stepPlace.classList.remove("hidden");
+      });
+      timeList.appendChild(b);
+    });
+
+    // --- Рисуем кнопки мест ---
+    const placeList = document.getElementById("place-list");
+    PLACES.forEach(function (place) {
+      const b = document.createElement("button");
+      b.className = "option";
+      b.textContent = place;
+      b.addEventListener("click", function () {
+        chosenPlace = place;
+        finish();
+      });
+      placeList.appendChild(b);
+    });
+
+    // --- Финал: показываем итог и отправляем тебе ---
+    function finish() {
+      stepPlace.classList.add("hidden");
+      stepDone.classList.remove("hidden");
+      document.getElementById("done-text").textContent =
+        "Время: " + chosenTime + ". Место: " + chosenPlace + ".";
+
+      sendToMe("Она согласилась гулять!\nВремя: " + chosenTime + "\nМесто: " + chosenPlace);
+    }
+
+    function sendToMe(message) {
+      console.log(message);
+      if (!TELEGRAM_TOKEN || !TELEGRAM_CHAT_ID) return; // не настроено
+
+      fetch("https://api.telegram.org/bot" + TELEGRAM_TOKEN + "/sendMessage", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: TELEGRAM_CHAT_ID, text: message })
+      }).catch(function (err) {
+        console.log("Не удалось отправить:", err);
+      });
+    }
+  </script>
+</body>
+</html>
